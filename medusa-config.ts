@@ -2,6 +2,45 @@ import { loadEnv, defineConfig } from "@medusajs/framework/utils"
 
 loadEnv(process.env.NODE_ENV || "production", process.cwd())
 
+// Switches, set per Railway environment (staging first, then production).
+// STRIPE_CAPTURE=true        collect the payment when the order is placed.
+//                            Default is authorize-only: the card hold
+//                            expires after ~7 days and nothing is collected.
+// STRIPE_WEBHOOK_SECRET      lets Stripe tell Medusa about payments directly,
+//                            so an order completes even if the buyer closes
+//                            the tab after paying.
+// MEDUSA_REDIS_MODULES=true  durable event bus, locking and workflow engine on
+//                            REDIS_URL instead of in-memory, so order events
+//                            survive restarts.
+const useRedisModules =
+  process.env.MEDUSA_REDIS_MODULES === "true" && Boolean(process.env.REDIS_URL)
+
+const redisModules = useRedisModules
+  ? [
+      {
+        resolve: "@medusajs/medusa/event-bus-redis",
+        options: { redisUrl: process.env.REDIS_URL },
+      },
+      {
+        resolve: "@medusajs/medusa/workflow-engine-redis",
+        options: { redis: { url: process.env.REDIS_URL } },
+      },
+      {
+        resolve: "@medusajs/medusa/locking",
+        options: {
+          providers: [
+            {
+              resolve: "@medusajs/medusa/locking-redis",
+              id: "locking-redis",
+              is_default: true,
+              options: { redisUrl: process.env.REDIS_URL },
+            },
+          ],
+        },
+      },
+    ]
+  : []
+
 module.exports = defineConfig({
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
@@ -37,10 +76,13 @@ module.exports = defineConfig({
           id: "stripe",
           options: {
             apiKey: process.env.STRIPE_API_KEY,
+            webhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
+            capture: process.env.STRIPE_CAPTURE === "true",
           },
         },
       ],
     },
   },
+  ...redisModules,
 ],
 })
